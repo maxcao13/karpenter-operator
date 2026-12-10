@@ -4,16 +4,25 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 
+	nodeclassac "github.com/openshift/karpenter-operator/api/applyconfiguration/karpenter/v1alpha1"
+	openshiftkarpenterv1 "github.com/openshift/karpenter-operator/api/karpenter/v1"
 	openshiftkarpenterv1alpha1 "github.com/openshift/karpenter-operator/api/karpenter/v1alpha1"
+	nodeclassapply "github.com/openshift/karpenter-operator/pkg/controllers/nodeclass/apply"
 	nodeclassstatus "github.com/openshift/karpenter-operator/pkg/controllers/nodeclass/status"
+	"github.com/openshift/karpenter-operator/pkg/fieldmanager"
 	"github.com/openshift/karpenter-operator/pkg/hypershift"
 
 	hyperv1beta1 "github.com/openshift/hypershift/api/hypershift/v1beta1"
 
+	"github.com/awslabs/operatorpkg/status"
+
 	corev1 "k8s.io/api/core/v1"
-	"k8s.io/apimachinery/pkg/api/equality"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
+	metaac "k8s.io/client-go/applyconfigurations/meta/v1"
 
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/builder"
@@ -142,44 +151,61 @@ func (c *NodeClassController) Reconcile(ctx context.Context, req ctrl.Request) (
 	return ctrl.Result{}, nil
 }
 
-// reconcileAKSNodeClass creates or updates the AKSNodeClass of the OpenShiftAzureNodeClass with the user data and image
-// of the user data Secret.
+// reconcileAKSNodeClass applies the generated spec and returns the AKSNodeClass with its current status.
 func (c *NodeClassController) reconcileAKSNodeClass(ctx context.Context, nodeClass *openshiftkarpenterv1alpha1.OpenShiftAzureNodeClass, hcp *hyperv1beta1.HostedControlPlane, userDataSecret *corev1.Secret) (*azurekarpenterv1beta1.AKSNodeClass, error) {
-	aksNodeClass := &azurekarpenterv1beta1.AKSNodeClass{}
-	aksNodeClass.Name = nodeClass.Name
-	op, err := controllerutil.CreateOrUpdate(ctx, c.hostedClient, aksNodeClass, func() error {
-		desired := aksNodeClassSpec(nodeClass.Spec)
-		if err := reconcileAKSNodeClassRelease(&desired, aksNodeClass.Spec, nodeClass, hcp, userDataSecret); err != nil {
-			return err
-		}
-		aksNodeClass.Spec = desired
-		return controllerutil.SetControllerReference(nodeClass, aksNodeClass, c.hostedClient.Scheme())
-	})
-	if err != nil {
-		return nil, fmt.Errorf("reconciling AKSNodeClass: %w", err)
+	aksNodeClass := &azurekarpenterv1beta1.AKSNodeClass{ObjectMeta: metav1.ObjectMeta{Name: nodeClass.Name}}
+	if err := c.hostedClient.Get(ctx, client.ObjectKeyFromObject(aksNodeClass), aksNodeClass); client.IgnoreNotFound(err) != nil {
+		return nil, fmt.Errorf("getting AKSNodeClass: %w", err)
 	}
-	switch op {
-	case controllerutil.OperationResultCreated:
-		ctrl.LoggerFrom(ctx).Info("Created AKSNodeClass", "aksnodeclass", aksNodeClass.Name)
-	case controllerutil.OperationResultUpdated:
-		ctrl.LoggerFrom(ctx).Info("Updated AKSNodeClass", "aksnodeclass", aksNodeClass.Name)
+	desired := aksNodeClassSpec(nodeClass.Spec)
+	if err := reconcileAKSNodeClassRelease(&desired, aksNodeClass.Spec, nodeClass, hcp, userDataSecret); err != nil {
+		return nil, err
+	}
+	// Check the live owner before applying, but don't include anyone else's references in the payload.
+	withOwner := aksNodeClass.DeepCopy()
+	if err := controllerutil.SetControllerReference(nodeClass, withOwner, c.hostedClient.Scheme()); err != nil {
+		return nil, fmt.Errorf("setting AKSNodeClass owner: %w", err)
+	}
+	owner := metav1.GetControllerOfNoCopy(withOwner)
+	u, err := nodeclassapply.SpecObject(c.hostedClient, aksNodeClass, &desired)
+	if err != nil {
+		return nil, err
+	}
+	u.SetOwnerReferences([]metav1.OwnerReference{*owner})
+	if err := c.hostedClient.Apply(ctx, client.ApplyConfigurationFromUnstructured(u), client.FieldOwner(fieldmanager.Default), client.ForceOwnership); err != nil {
+		return nil, fmt.Errorf("applying AKSNodeClass: %w", err)
+	}
+	if err := runtime.DefaultUnstructuredConverter.FromUnstructured(u.Object, aksNodeClass); err != nil {
+		return nil, fmt.Errorf("decoding applied AKSNodeClass: %w", err)
 	}
 	return aksNodeClass, nil
 }
 
 func (c *NodeClassController) reconcileStatus(ctx context.Context, nodeClass *openshiftkarpenterv1alpha1.OpenShiftAzureNodeClass, aksNodeClass *azurekarpenterv1beta1.AKSNodeClass) error {
-	conditions := nodeclassstatus.SyncConditions(nodeClass.Status.Conditions, aksNodeClass.Status.Conditions, nodeClass.Generation)
-	if equality.Semantic.DeepEqual(conditions, nodeClass.Status.Conditions) {
-		return nil
+	providerConditions := slices.DeleteFunc(slices.Clone(aksNodeClass.Status.Conditions), func(condition status.Condition) bool {
+		return ignitionCondition(condition.Type)
+	})
+	conditions := nodeclassstatus.SyncConditions(nodeClass.Status.Conditions, providerConditions, nodeClass.Generation)
+	desired := nodeclassac.OpenShiftAzureNodeClassStatus()
+	for _, condition := range conditions {
+		if condition.Type != openshiftkarpenterv1.ConditionTypeReady && !slices.ContainsFunc(providerConditions, func(provider status.Condition) bool {
+			return provider.Type == condition.Type
+		}) {
+			continue
+		}
+		desired.WithConditions(metaac.Condition().WithType(condition.Type).WithStatus(condition.Status).
+			WithReason(condition.Reason).WithMessage(condition.Message).
+			WithObservedGeneration(condition.ObservedGeneration).WithLastTransitionTime(condition.LastTransitionTime))
 	}
-
-	original := nodeClass.DeepCopy()
-	nodeClass.Status.Conditions = conditions
-	if err := c.hostedClient.Status().Patch(ctx, nodeClass, client.MergeFromWithOptions(original, client.MergeFromWithOptimisticLock{})); err != nil {
-		return fmt.Errorf("updating status: %w", err)
+	config := nodeclassac.OpenShiftAzureNodeClass(nodeClass.Name).WithStatus(desired)
+	if err := c.hostedClient.Status().Apply(ctx, config, client.FieldOwner(fieldmanager.Default), client.ForceOwnership); err != nil {
+		return fmt.Errorf("applying OpenShiftAzureNodeClass status: %w", err)
 	}
-	ctrl.LoggerFrom(ctx).Info("Updated OpenShiftAzureNodeClass status", "openshiftazurenodeclass", nodeClass.Name)
 	return nil
+}
+
+func ignitionCondition(typ string) bool {
+	return typ == openshiftkarpenterv1.ConditionTypeVersionResolved || typ == openshiftkarpenterv1.ConditionTypeSupportedVersionSkew
 }
 
 // reconcileDelete deletes the AKSNodeClass and removes the finalizer once the AKSNodeClass is gone.

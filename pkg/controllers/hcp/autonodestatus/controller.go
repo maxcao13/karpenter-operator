@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/openshift/karpenter-operator/pkg/fieldmanager"
 	"github.com/openshift/karpenter-operator/pkg/hypershift"
 
 	hyperv1beta1 "github.com/openshift/hypershift/api/hypershift/v1beta1"
@@ -25,7 +26,7 @@ import (
 )
 
 // autoNodeStatusFieldManager must match HyperShift's field manager for AutoNode status.
-const autoNodeStatusFieldManager = "karpenter-operator"
+const autoNodeStatusFieldManager = fieldmanager.Default
 
 // ControllerConfig configures AutoNode status reconciliation.
 type ControllerConfig struct {

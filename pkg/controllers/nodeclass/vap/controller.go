@@ -4,6 +4,8 @@ import (
 	"context"
 	"fmt"
 
+	nodeclassapply "github.com/openshift/karpenter-operator/pkg/controllers/nodeclass/apply"
+
 	admissionv1 "k8s.io/api/admissionregistration/v1"
 	"k8s.io/client-go/util/workqueue"
 
@@ -35,6 +37,8 @@ type ControllerConfig struct {
 	PolicySpec  admissionv1.ValidatingAdmissionPolicySpec
 	BindingName string
 	BindingSpec admissionv1.ValidatingAdmissionPolicyBindingSpec
+	// FieldManager opts the policy and binding into server-side apply when set.
+	FieldManager string
 
 	// ShouldReconcile optionally gates reconciliation using the management-cluster client.
 	ShouldReconcile func(context.Context, client.Reader) (bool, error)
@@ -131,6 +135,12 @@ func (c *Controller) Reconcile(ctx context.Context, _ ctrl.Request) (ctrl.Result
 
 	policy := &admissionv1.ValidatingAdmissionPolicy{}
 	policy.Name = c.config.PolicyName
+	binding := &admissionv1.ValidatingAdmissionPolicyBinding{}
+	binding.Name = c.config.BindingName
+	if c.config.FieldManager != "" {
+		return ctrl.Result{}, c.applyPolicyAndBinding(ctx, policy, binding)
+	}
+
 	op, err := controllerutil.CreateOrUpdate(ctx, c.hostedClient, policy, func() error {
 		policy.Spec = c.policySpec()
 		return nil
@@ -144,8 +154,6 @@ func (c *Controller) Reconcile(ctx context.Context, _ ctrl.Request) (ctrl.Result
 		ctrl.LoggerFrom(ctx).Info("Created ValidatingAdmissionPolicy", "policy", c.config.PolicyName)
 	}
 
-	binding := &admissionv1.ValidatingAdmissionPolicyBinding{}
-	binding.Name = c.config.BindingName
 	op, err = controllerutil.CreateOrUpdate(ctx, c.hostedClient, binding, func() error {
 		binding.Spec = *c.config.BindingSpec.DeepCopy()
 		return nil
@@ -160,6 +168,25 @@ func (c *Controller) Reconcile(ctx context.Context, _ ctrl.Request) (ctrl.Result
 		ctrl.LoggerFrom(ctx).Info("Updated ValidatingAdmissionPolicyBinding", "binding", c.config.BindingName)
 	}
 	return ctrl.Result{}, nil
+}
+
+func (c *Controller) applyPolicyAndBinding(ctx context.Context, policy *admissionv1.ValidatingAdmissionPolicy, binding *admissionv1.ValidatingAdmissionPolicyBinding) error {
+	spec := c.policySpec()
+	if err := c.applySpec(ctx, policy, &spec); err != nil {
+		return fmt.Errorf("reconciling validating admission policy %s: %w", policy.Name, err)
+	}
+	if err := c.applySpec(ctx, binding, &c.config.BindingSpec); err != nil {
+		return fmt.Errorf("reconciling validating admission policy binding %s: %w", binding.Name, err)
+	}
+	return nil
+}
+
+func (c *Controller) applySpec(ctx context.Context, obj client.Object, spec any) error {
+	u, err := nodeclassapply.SpecObject(c.hostedClient, obj, spec)
+	if err != nil {
+		return err
+	}
+	return c.hostedClient.Apply(ctx, client.ApplyConfigurationFromUnstructured(u), client.FieldOwner(c.config.FieldManager), client.ForceOwnership)
 }
 
 func (c *Controller) policySpec() admissionv1.ValidatingAdmissionPolicySpec {

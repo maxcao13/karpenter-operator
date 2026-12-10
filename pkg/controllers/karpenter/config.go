@@ -8,10 +8,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 )
 
-const (
-	karpenterName = "karpenter"
-	fieldManager  = "karpenter-operator"
-)
+const karpenterName = "karpenter"
 
 const (
 	defaultMetricsPort     = 8080

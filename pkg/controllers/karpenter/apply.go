@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"slices"
 
+	"github.com/openshift/karpenter-operator/pkg/fieldmanager"
+
 	corev1 "k8s.io/api/core/v1"
 	rbacv1 "k8s.io/api/rbac/v1"
 	coreac "k8s.io/client-go/applyconfigurations/core/v1"
@@ -36,7 +38,7 @@ func applyServiceAccount(ctx context.Context, cl client.Client, namespace string
 	for _, secret := range pullSecrets {
 		sa.WithImagePullSecrets(coreac.LocalObjectReference().WithName(secret.Name))
 	}
-	return cl.Apply(ctx, sa, client.FieldOwner(fieldManager), client.ForceOwnership)
+	return cl.Apply(ctx, sa, client.FieldOwner(fieldmanager.Default), client.ForceOwnership)
 }
 
 // applyRoles applies the given Roles in the specified namespace.
@@ -45,7 +47,7 @@ func applyRoles(ctx context.Context, cl client.Client, namespace string, ownerRe
 		role := rbacac.Role(desired.Name, namespace).
 			WithOwnerReferences(ownerRef).
 			WithRules(policyRules(desired.Rules)...)
-		if err := cl.Apply(ctx, role, client.FieldOwner(fieldManager), client.ForceOwnership); err != nil {
+		if err := cl.Apply(ctx, role, client.FieldOwner(fieldmanager.Default), client.ForceOwnership); err != nil {
 			return err
 		}
 	}
@@ -59,7 +61,7 @@ func applyRoleBindings(ctx context.Context, cl client.Client, namespace string, 
 			WithOwnerReferences(ownerRef).
 			WithRoleRef(roleRef(desired.RoleRef)).
 			WithSubjects(subjects(desired.Subjects, namespace)...)
-		if err := cl.Apply(ctx, rb, client.FieldOwner(fieldManager), client.ForceOwnership); err != nil {
+		if err := cl.Apply(ctx, rb, client.FieldOwner(fieldmanager.Default), client.ForceOwnership); err != nil {
 			return err
 		}
 	}
@@ -74,7 +76,7 @@ func applyClusterRoles(ctx context.Context, cl client.Client, ownerRef *metaac.O
 			WithOwnerReferences(ownerRef).
 			WithLabels(desired.Labels).
 			WithRules(policyRules(desired.Rules)...)
-		if err := cl.Apply(ctx, cr, client.FieldOwner(fieldManager), client.ForceOwnership); err != nil {
+		if err := cl.Apply(ctx, cr, client.FieldOwner(fieldmanager.Default), client.ForceOwnership); err != nil {
 			return err
 		}
 	}
@@ -88,7 +90,7 @@ func applyClusterRoleBindings(ctx context.Context, cl client.Client, namespace s
 			WithOwnerReferences(ownerRef).
 			WithRoleRef(roleRef(desired.RoleRef)).
 			WithSubjects(subjects(desired.Subjects, namespace)...)
-		if err := cl.Apply(ctx, crb, client.FieldOwner(fieldManager), client.ForceOwnership); err != nil {
+		if err := cl.Apply(ctx, crb, client.FieldOwner(fieldmanager.Default), client.ForceOwnership); err != nil {
 			return err
 		}
 	}
@@ -101,11 +103,11 @@ func applyDeployment(ctx context.Context, cl client.Client, cfg *operandConfig, 
 	if err != nil {
 		return fmt.Errorf("building deployment: %w", err)
 	}
-	return cl.Apply(ctx, dep, client.FieldOwner(fieldManager), client.ForceOwnership)
+	return cl.Apply(ctx, dep, client.FieldOwner(fieldmanager.Default), client.ForceOwnership)
 }
 
 // applyPodMonitor applies the PodMonitor for the karpenter operand.
 func applyPodMonitor(ctx context.Context, cl client.Client, cfg *operandConfig, ownerRef *metaac.OwnerReferenceApplyConfiguration) error {
 	podMonitor := buildPodMonitor(cfg, ownerRef)
-	return cl.Apply(ctx, podMonitor, client.FieldOwner(fieldManager), client.ForceOwnership)
+	return cl.Apply(ctx, podMonitor, client.FieldOwner(fieldmanager.Default), client.ForceOwnership)
 }

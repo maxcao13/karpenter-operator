@@ -5,6 +5,7 @@ import (
 	"fmt"
 
 	autoscalingv1alpha1 "github.com/openshift/karpenter-operator/pkg/apis/autoscaling/v1alpha1"
+	"github.com/openshift/karpenter-operator/pkg/fieldmanager"
 
 	configv1 "github.com/openshift/api/config/v1"
 	configac "github.com/openshift/client-go/config/applyconfigurations/config/v1"
@@ -22,7 +23,6 @@ import (
 
 const (
 	clusterOperatorName = "karpenter"
-	fieldManager        = "karpenter-operator"
 
 	reasonUnsupportedPlatform = "UnsupportedPlatform"
 )
@@ -98,7 +98,7 @@ func (r *Controller) operandConditions(ctx context.Context) []*configac.ClusterO
 func (r *Controller) applyStatus(ctx context.Context, conditions []*configac.ClusterOperatorStatusConditionApplyConfiguration) error {
 	// Ensure the ClusterOperator object exists.
 	co := configac.ClusterOperator(clusterOperatorName)
-	if err := r.client.Apply(ctx, co, client.FieldOwner(fieldManager)); err != nil {
+	if err := r.client.Apply(ctx, co, client.FieldOwner(fieldmanager.Default)); err != nil {
 		return fmt.Errorf("applying ClusterOperator: %w", err)
 	}
 
@@ -128,7 +128,7 @@ func (r *Controller) applyStatus(ctx context.Context, conditions []*configac.Clu
 			).
 			WithRelatedObjects(r.relatedObjects()...),
 		)
-	return r.client.SubResource("status").Apply(ctx, status, client.FieldOwner(fieldManager), client.ForceOwnership)
+	return r.client.SubResource("status").Apply(ctx, status, client.FieldOwner(fieldmanager.Default), client.ForceOwnership)
 }
 
 func (r *Controller) relatedObjects() []*configac.ObjectReferenceApplyConfiguration {

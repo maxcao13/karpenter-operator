@@ -1,6 +1,7 @@
 package azurenodeclass
 
 import (
+	"encoding/json"
 	"testing"
 	"time"
 
@@ -8,6 +9,7 @@ import (
 
 	openshiftkarpenterv1 "github.com/openshift/karpenter-operator/api/karpenter/v1"
 	openshiftkarpenterv1alpha1 "github.com/openshift/karpenter-operator/api/karpenter/v1alpha1"
+	"github.com/openshift/karpenter-operator/pkg/assets"
 
 	configv1 "github.com/openshift/api/config/v1"
 	hyperv1beta1 "github.com/openshift/hypershift/api/hypershift/v1beta1"
@@ -18,7 +20,9 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/util/managedfields"
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
+	"k8s.io/kube-openapi/pkg/validation/spec"
 
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -50,6 +54,7 @@ var (
 )
 
 func TestNodeClassControllerReconcile(t *testing.T) {
+	converter := azureNodeClassTypeConverter(t)
 	tests := map[string]struct {
 		objects []client.Object
 		verify  func(t *testing.T, hostedClient client.Client)
@@ -169,6 +174,7 @@ func TestNodeClassControllerReconcile(t *testing.T) {
 			hostedClient := fake.NewClientBuilder().
 				WithScheme(nodeClassTestScheme()).
 				WithObjects(tc.objects...).
+				WithTypeConverters(converter, managedfields.NewDeducedTypeConverter()).
 				WithStatusSubresource(&openshiftkarpenterv1alpha1.OpenShiftAzureNodeClass{}, &azurekarpenterv1beta1.AKSNodeClass{}).
 				Build()
 			c := newTestController(hostedClient, stableHCP(), newUserDataSecret(userData421, marketplaceImage421))
@@ -497,6 +503,24 @@ func conditionStatuses(conditions []metav1.Condition) map[string]metav1.Conditio
 		statuses[condition.Type] = condition.Status
 	}
 	return statuses
+}
+
+// The fake client's default CRD converter treats conditions as an atomic list.
+func azureNodeClassTypeConverter(t *testing.T) managedfields.TypeConverter {
+	t.Helper()
+	g := NewWithT(t)
+	crd := assets.AzureHCPCRDs[0]
+	version := crd.Spec.Versions[0]
+	data, err := json.Marshal(version.Schema.OpenAPIV3Schema)
+	g.Expect(err).NotTo(HaveOccurred())
+	schema := &spec.Schema{}
+	g.Expect(json.Unmarshal(data, schema)).To(Succeed())
+	schema.AddExtension("x-kubernetes-group-version-kind", []any{map[string]any{
+		"group": crd.Spec.Group, "version": version.Name, "kind": crd.Spec.Names.Kind,
+	}})
+	converter, err := managedfields.NewTypeConverter(map[string]*spec.Schema{crd.Spec.Names.Kind: schema}, false)
+	g.Expect(err).NotTo(HaveOccurred())
+	return converter
 }
 
 func nodeClassTestScheme() *runtime.Scheme {

@@ -36,12 +36,10 @@ func aksNodeClassSpec(spec openshiftkarpenterv1alpha1.OpenShiftAzureNodeClassSpe
 		security = &azurekarpenterv1beta1.Security{EncryptionAtHost: new(true)}
 	}
 
+	// Leave fields managed by CRD defaults out of the SSA payload. New AKSNodeClasses
+	// use the CRD's current imageFamily default, even if it changes from Ubuntu.
 	return azurekarpenterv1beta1.AKSNodeClassSpec{
 		VNETSubnetID: lo.EmptyableToPtr(spec.VNETSubnetID),
-		// The image family doesn't select the image in OpenShift mode. It's set to the CRD default because it's part
-		// of the drift hash: if it were unset, every update would store the current CRD default, and a changed
-		// default would drift all nodes.
-		ImageFamily:  new(azurekarpenterv1beta1.UbuntuImageFamily),
 		OSDiskSizeGB: new(cmp.Or(spec.OSDiskSizeGiB, defaultOSDiskSizeGiB)),
 		Tags:         spec.Tags,
 		MaxPods:      lo.EmptyableToPtr(spec.Kubelet.MaxPods),
