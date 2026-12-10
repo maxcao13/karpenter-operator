@@ -139,6 +139,7 @@ type OpenShiftAzureNodeClassStatus struct {
 }
 
 // +genclient
+// +genclient:nonNamespaced
 // +kubebuilder:object:root=true
 // +kubebuilder:resource:path=openshiftazurenodeclasses,shortName=oaznc;oazncs,scope=Cluster
 // +kubebuilder:printcolumn:name="Ready",type="string",JSONPath=".status.conditions[?(@.type==\"Ready\")].status",description=""

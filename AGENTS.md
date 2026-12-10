@@ -66,6 +66,7 @@ test/schema/             Envtest NodeClass CRD schema tests; the runner is in te
 Never edit these files directly:
 
 - `api/karpenter/v1/zz_generated.deepcopy.go` and `pkg/apis/autoscaling/v1alpha1/zz_generated.deepcopy.go` — `make generate`
+- `api/applyconfiguration/` (and its vendored copy) — `make generate`, then `make deps`
 - `install/00_autoscaling.openshift.io_karpenters.yaml` and `pkg/assets/hypershift/*.yaml` — `make manifests`
 - `pkg/assets/karpenter/*.yaml`, `pkg/assets/aws/*.yaml`, and `pkg/assets/azure/*.yaml` — `make manifest-diff-sync`
 - `install/04_rbac.yaml` — `make manifest-diff-sync`

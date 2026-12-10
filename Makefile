@@ -41,6 +41,7 @@ GOLANGCI_LINT_VERSION ?= v2.13.2
 HELM_VERSION          ?= v4.3.0
 CONTROLLER_GEN_VERSION ?= v0.22.0
 SETUP_ENVTEST_VERSION ?= v0.25.2
+APPLYCONFIGURATION_GEN_VERSION ?= v0.37.2
 
 ## Tool Binaries
 YQ ?= $(LOCALBIN)/yq-$(YQ_VERSION)
@@ -48,6 +49,7 @@ GOLANGCI_LINT ?= $(LOCALBIN)/golangci-lint-$(GOLANGCI_LINT_VERSION)
 HELM ?= $(LOCALBIN)/helm-$(HELM_VERSION)
 CONTROLLER_GEN ?= $(LOCALBIN)/controller-gen-$(CONTROLLER_GEN_VERSION)
 SETUP_ENVTEST ?= $(LOCALBIN)/setup-envtest-$(SETUP_ENVTEST_VERSION)
+APPLYCONFIGURATION_GEN ?= $(LOCALBIN)/applyconfiguration-gen-$(APPLYCONFIGURATION_GEN_VERSION)
 
 ##@ Tools
 
@@ -93,6 +95,9 @@ setup-envtest: $(SETUP_ENVTEST) ## Install setup-envtest locally if necessary.
 $(SETUP_ENVTEST): | $(LOCALBIN)
 	@$(call install-tool,setup-envtest,$(SETUP_ENVTEST),GOBIN="$(LOCALBIN)" GOFLAGS= go install sigs.k8s.io/controller-runtime/tools/setup-envtest@$(SETUP_ENVTEST_VERSION))
 
+$(APPLYCONFIGURATION_GEN): | $(LOCALBIN)
+	@$(call install-tool,applyconfiguration-gen,$(APPLYCONFIGURATION_GEN),GOBIN="$(LOCALBIN)" GOFLAGS= go install k8s.io/code-generator/cmd/applyconfiguration-gen@$(APPLYCONFIGURATION_GEN_VERSION))
+
 ##@ Development
 
 JUNIT_REPORT := $(if $(ARTIFACT_DIR),--ginkgo.junit-report="$(ARTIFACT_DIR)/junit_e2e.xml")
@@ -106,9 +111,13 @@ ENVTEST_ASSETS_DIR ?= $(LOCALBIN)/envtest
 update: fmt generate manifests lint-fix manifest-diff-sync
 
 .PHONY: generate
-generate: $(CONTROLLER_GEN) ## Generate deepcopy methods.
+generate: $(CONTROLLER_GEN) $(APPLYCONFIGURATION_GEN) ## Generate deepcopy methods and apply configurations.
 	$(CONTROLLER_GEN) object paths="./pkg/apis/..."
 	$(CONTROLLER_GEN) object paths="./api/karpenter/..."
+	cd api && $(abspath $(APPLYCONFIGURATION_GEN)) \
+		--output-dir ./applyconfiguration \
+		--output-pkg $(REPO_PATH)/api/applyconfiguration \
+		./karpenter/v1alpha1
 
 .PHONY: manifests
 manifests: $(CONTROLLER_GEN) ## Generate CRD manifests.
