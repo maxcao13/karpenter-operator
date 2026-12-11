@@ -1,0 +1,9 @@
+kubelet:
+  evictionHard:
+    memoryAvailable: 200Mi
+    nodeFsAvailable: 10%
+  kubeReserved:
+    cpuMillicores: 500
+    memoryMB: 1024
+maxPods: 110
+osDiskSizeGB: 120

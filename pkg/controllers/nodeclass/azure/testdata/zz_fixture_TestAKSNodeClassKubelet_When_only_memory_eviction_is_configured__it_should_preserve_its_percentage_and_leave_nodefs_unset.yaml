@@ -1,0 +1,4 @@
+kubelet:
+  evictionHard:
+    memoryAvailable: 10%
+osDiskSizeGB: 120

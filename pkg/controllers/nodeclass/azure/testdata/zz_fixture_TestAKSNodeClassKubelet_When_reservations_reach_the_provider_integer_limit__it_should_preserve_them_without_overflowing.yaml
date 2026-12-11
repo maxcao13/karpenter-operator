@@ -1,0 +1,5 @@
+kubelet:
+  kubeReserved:
+    cpuMillicores: 2147483647
+    memoryMB: 2147483647
+osDiskSizeGB: 120

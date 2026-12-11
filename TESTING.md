@@ -49,6 +49,12 @@ git diff -- pkg/controllers/karpenter/testdata/
 - Use distinct subtests for distinct outputs.
 - Remove obsolete fixtures when renaming tests.
 
+## NodeClass field ownership
+
+`make test-nodeclass-ssa` checks that repeated applies of generated NodeClasses and their admission policies and bindings leave resource versions unchanged.
+The target uses `setup-envtest` to get the first version in `SCHEMA_TEST_K8S_VERSIONS` from the OpenShift envtest index.
+The suite lives in `test/ssa/` and uses the `envtest` build tag.
+
 ## Schema tests
 
 The schema tests apply the generated NodeClass CRDs in [`pkg/assets/hypershift/`](./pkg/assets/hypershift/) to real etcd and kube-apiserver binaries from the OpenShift envtest index.

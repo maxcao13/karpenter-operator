@@ -1,0 +1,4 @@
+kubelet:
+  evictionHard:
+    nodeFsAvailable: 5Gi
+osDiskSizeGB: 120

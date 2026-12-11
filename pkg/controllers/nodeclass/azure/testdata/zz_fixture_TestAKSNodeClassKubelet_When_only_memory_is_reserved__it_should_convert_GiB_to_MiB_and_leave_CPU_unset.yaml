@@ -1,0 +1,4 @@
+kubelet:
+  kubeReserved:
+    memoryMB: 1536
+osDiskSizeGB: 120
