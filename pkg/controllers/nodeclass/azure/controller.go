@@ -6,7 +6,6 @@ import (
 	"fmt"
 
 	openshiftkarpenterv1alpha1 "github.com/openshift/karpenter-operator/api/karpenter/v1alpha1"
-	nodeclassapply "github.com/openshift/karpenter-operator/pkg/controllers/nodeclass/apply"
 	nodeclassstatus "github.com/openshift/karpenter-operator/pkg/controllers/nodeclass/status"
 	"github.com/openshift/karpenter-operator/pkg/fieldmanager"
 	"github.com/openshift/karpenter-operator/pkg/hypershift"
@@ -155,11 +154,14 @@ func (c *NodeClassController) reconcileAKSNodeClass(ctx context.Context, nodeCla
 	if err := c.hostedClient.Get(ctx, client.ObjectKeyFromObject(aksNodeClass), aksNodeClass); client.IgnoreNotFound(err) != nil {
 		return nil, fmt.Errorf("getting AKSNodeClass: %w", err)
 	}
-	desired := aksNodeClassSpec(nodeClass.Spec)
+	desired, err := aksNodeClassSpec(nodeClass.Spec)
+	if err != nil {
+		return nil, fmt.Errorf("building AKSNodeClass spec: %w", err)
+	}
 	if err := reconcileAKSNodeClassRelease(&desired, aksNodeClass.Spec, nodeClass, hcp, userDataSecret); err != nil {
 		return nil, err
 	}
-	applyObject, err := nodeclassapply.SpecObject(c.hostedClient, aksNodeClass, &desired)
+	applyObject, err := aksNodeClassApplyObject(c.hostedClient, aksNodeClass, &desired)
 	if err != nil {
 		return nil, err
 	}

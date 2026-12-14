@@ -5,6 +5,7 @@ package ssa
 import (
 	"slices"
 	"testing"
+	"time"
 
 	. "github.com/onsi/gomega"
 
@@ -49,7 +50,7 @@ func TestAKSNodeClassReconcile(t *testing.T) {
 	const namespace = "clusters-example"
 	managementClient := fake.NewClientBuilder().WithScheme(scheme).WithObjects(
 		&hyperv1beta1.HostedControlPlane{ObjectMeta: metav1.ObjectMeta{Name: "example", Namespace: namespace}},
-		userDataSecret(namespace, "fresh"),
+		userDataSecret(namespace, "fresh"), userDataSecret(namespace, "tuned"),
 	).Build()
 	mgr, err := ctrl.NewManager(config, ctrl.Options{
 		Scheme: scheme,
@@ -92,6 +93,45 @@ func TestAKSNodeClassReconcile(t *testing.T) {
 		g.Expect(aks.ResourceVersion).To(Equal(aksRV))
 	})
 
+	t.Run("When kubelet overrides change, it should remove only the overrides dropped from the wrapper", func(t *testing.T) {
+		g := NewWithT(t)
+		ctx := t.Context()
+		nodeClass := &openshiftkarpenterv1alpha1.OpenShiftAzureNodeClass{
+			ObjectMeta: metav1.ObjectMeta{Name: "tuned"},
+			Spec: openshiftkarpenterv1alpha1.OpenShiftAzureNodeClassSpec{
+				Kubelet: openshiftkarpenterv1.KubeletConfiguration{
+					KubeReserved: map[string]string{"cpu": "500m", "memory": "1Gi"},
+					EvictionHard: map[string]openshiftkarpenterv1.EvictionThreshold{"memory.available": "200Mi", "nodefs.available": "10%"},
+				},
+			},
+		}
+		g.Expect(hostedClient.Create(ctx, nodeClass)).To(Succeed())
+		key := client.ObjectKeyFromObject(nodeClass)
+
+		// Apply the kubelet overrides without taking ownership of the quota period.
+		_, err := controller.Reconcile(ctx, ctrl.Request{NamespacedName: key})
+		g.Expect(err).NotTo(HaveOccurred())
+		aks := &azurekarpenterv1beta1.AKSNodeClass{}
+		g.Expect(hostedClient.Get(ctx, key, aks)).To(Succeed())
+		g.Expect(aks.Spec.Kubelet).NotTo(BeNil())
+		g.Expect(aks.Spec.Kubelet.KubeReserved).To(Equal(&azurekarpenterv1beta1.KubeReserved{CPUMillicores: new(int32(500)), MemoryMB: new(int32(1024))}))
+		g.Expect(aks.Spec.Kubelet.EvictionHard).To(Equal(&azurekarpenterv1beta1.EvictionThreshold{MemoryAvailable: new("200Mi"), NodeFsAvailable: new("10%")}))
+		g.Expect(aks.Spec.Kubelet.CPUCFSQuotaPeriod.Duration).To(Equal(100 * time.Millisecond))
+		g.Expect(operatorAppliedFields(aks)).NotTo(ContainSubstring(`"f:cpuCFSQuotaPeriod"`))
+
+		// Remove two overrides and check that the other settings stay in place.
+		g.Expect(hostedClient.Get(ctx, key, nodeClass)).To(Succeed())
+		delete(nodeClass.Spec.Kubelet.KubeReserved, "memory")
+		delete(nodeClass.Spec.Kubelet.EvictionHard, "nodefs.available")
+		g.Expect(hostedClient.Update(ctx, nodeClass)).To(Succeed())
+		_, err = controller.Reconcile(ctx, ctrl.Request{NamespacedName: key})
+		g.Expect(err).NotTo(HaveOccurred())
+		g.Expect(hostedClient.Get(ctx, key, aks)).To(Succeed())
+		g.Expect(aks.Spec.Kubelet).NotTo(BeNil())
+		g.Expect(aks.Spec.Kubelet.KubeReserved).To(Equal(&azurekarpenterv1beta1.KubeReserved{CPUMillicores: new(int32(500))}))
+		g.Expect(aks.Spec.Kubelet.EvictionHard).To(Equal(&azurekarpenterv1beta1.EvictionThreshold{MemoryAvailable: new("200Mi")}))
+		g.Expect(aks.Spec.Kubelet.CPUCFSQuotaPeriod.Duration).To(Equal(100 * time.Millisecond))
+	})
 }
 
 func startAKSNodeClassEnvtest(t *testing.T) *rest.Config {
