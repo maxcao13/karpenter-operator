@@ -6,7 +6,9 @@ import (
 	"fmt"
 
 	openshiftkarpenterv1alpha1 "github.com/openshift/karpenter-operator/api/karpenter/v1alpha1"
+	nodeclassapply "github.com/openshift/karpenter-operator/pkg/controllers/nodeclass/apply"
 	nodeclassstatus "github.com/openshift/karpenter-operator/pkg/controllers/nodeclass/status"
+	"github.com/openshift/karpenter-operator/pkg/fieldmanager"
 	"github.com/openshift/karpenter-operator/pkg/hypershift"
 
 	hyperv1beta1 "github.com/openshift/hypershift/api/hypershift/v1beta1"
@@ -14,6 +16,8 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/equality"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
 
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/builder"
@@ -142,27 +146,30 @@ func (c *NodeClassController) Reconcile(ctx context.Context, req ctrl.Request) (
 	return ctrl.Result{}, nil
 }
 
-// reconcileAKSNodeClass creates or updates the AKSNodeClass of the OpenShiftAzureNodeClass with the user data and image
-// of the user data Secret.
+// reconcileAKSNodeClass reconciles the AKSNodeClass for the given
+// OpenShiftAzureNodeClass and returns it with its current status.
 func (c *NodeClassController) reconcileAKSNodeClass(ctx context.Context, nodeClass *openshiftkarpenterv1alpha1.OpenShiftAzureNodeClass, hcp *hyperv1beta1.HostedControlPlane, userDataSecret *corev1.Secret) (*azurekarpenterv1beta1.AKSNodeClass, error) {
-	aksNodeClass := &azurekarpenterv1beta1.AKSNodeClass{}
-	aksNodeClass.Name = nodeClass.Name
-	op, err := controllerutil.CreateOrUpdate(ctx, c.hostedClient, aksNodeClass, func() error {
-		desired := aksNodeClassSpec(nodeClass.Spec)
-		if err := reconcileAKSNodeClassRelease(&desired, aksNodeClass.Spec, nodeClass, hcp, userDataSecret); err != nil {
-			return err
-		}
-		aksNodeClass.Spec = desired
-		return controllerutil.SetControllerReference(nodeClass, aksNodeClass, c.hostedClient.Scheme())
-	})
-	if err != nil {
-		return nil, fmt.Errorf("reconciling AKSNodeClass: %w", err)
+	aksNodeClass := &azurekarpenterv1beta1.AKSNodeClass{ObjectMeta: metav1.ObjectMeta{Name: nodeClass.Name}}
+	// Read the current spec to preserve user data and images for unpinned
+	// NodeClasses during control plane upgrades.
+	if err := c.hostedClient.Get(ctx, client.ObjectKeyFromObject(aksNodeClass), aksNodeClass); client.IgnoreNotFound(err) != nil {
+		return nil, fmt.Errorf("getting AKSNodeClass: %w", err)
 	}
-	switch op {
-	case controllerutil.OperationResultCreated:
-		ctrl.LoggerFrom(ctx).Info("Created AKSNodeClass", "aksnodeclass", aksNodeClass.Name)
-	case controllerutil.OperationResultUpdated:
-		ctrl.LoggerFrom(ctx).Info("Updated AKSNodeClass", "aksnodeclass", aksNodeClass.Name)
+	desired := aksNodeClassSpec(nodeClass.Spec)
+	if err := reconcileAKSNodeClassRelease(&desired, aksNodeClass.Spec, nodeClass, hcp, userDataSecret); err != nil {
+		return nil, err
+	}
+	applyObject, err := nodeclassapply.SpecObject(c.hostedClient, aksNodeClass, &desired)
+	if err != nil {
+		return nil, err
+	}
+	owner := metav1.NewControllerRef(nodeClass, openshiftkarpenterv1alpha1.SchemeGroupVersion.WithKind("OpenShiftAzureNodeClass"))
+	applyObject.SetOwnerReferences([]metav1.OwnerReference{*owner})
+	if err := c.hostedClient.Apply(ctx, client.ApplyConfigurationFromUnstructured(applyObject), client.FieldOwner(fieldmanager.KarpenterOperator), client.ForceOwnership); err != nil {
+		return nil, fmt.Errorf("applying AKSNodeClass: %w", err)
+	}
+	if err := runtime.DefaultUnstructuredConverter.FromUnstructured(applyObject.Object, aksNodeClass); err != nil {
+		return nil, fmt.Errorf("decoding applied AKSNodeClass: %w", err)
 	}
 	return aksNodeClass, nil
 }
